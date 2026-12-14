@@ -1,90 +1,130 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 void main() {
-  runApp(const MyApp());
+  runApp(const MaterialApp(
+    title: 'Заметки',
+    debugShowCheckedModeBanner: false,
+    home: NotesPage(),
+  ));
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+// Одна заметка: текст и флаг важности
+class Note {
+  Note(this.text);
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Заметки',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
-      ),
-      home: const NotesPage(),
-    );
-  }
+  String text;
+  bool important = false;
 }
 
 class NotesPage extends StatefulWidget {
   const NotesPage({super.key});
 
   @override
-  State<NotesPage> createState() => _NotesPageState();
+  _NotesPageState createState() => _NotesPageState();
 }
 
 class _NotesPageState extends State<NotesPage> {
   final TextEditingController controller = TextEditingController();
-  final List<String> notes = [];
+  final List<Note> notes = []; // список всех заметок
 
-  // номер заметки, которую сейчас меняем. null — обычное добавление
-  int? editIndex;
+  int? editingIndex; // какая заметка сейчас редактируется (null = ничего)
+  Timer? tapTimer;   // таймер, чтобы отличить одинарное нажатие от двойного
 
+  // ---- Сохранить новую заметку или обновить отредактированную ----
   void saveNote() {
-    String text = controller.text.trim();
+    final text = controller.text.trim();
     if (text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Сначала введите текст')),
-      );
-      return;
+      return; // пустую не сохраняем
     }
 
     setState(() {
-      if (editIndex == null) {
-        notes.add(text);
+      if (editingIndex == null) {
+        notes.add(Note(text)); // добавляем в конец списка
       } else {
-        notes[editIndex!] = text;
-        editIndex = null;
+        notes[editingIndex!].text = text; // обновляем текст существующей
+        editingIndex = null;
       }
       controller.clear();
     });
   }
 
-  void startEdit(int index) {
-    setState(() {
-      editIndex = index;
-      controller.text = notes[index];
-    });
-  }
-
+  // ---- Отменить редактирование ----
   void cancelEdit() {
     setState(() {
-      editIndex = null;
+      editingIndex = null;
       controller.clear();
     });
   }
 
-  void deleteNote(int index) {
+  // ---- Обычное нажатие — открыть полный текст заметки ----
+  void onTapNote(Note note) {
+    tapTimer?.cancel();
+    tapTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Заметка'),
+          content: SingleChildScrollView(child: Text(note.text)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Закрыть'),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  // ---- Двойное нажатие — отметить важной ----
+  void makeImportant(Note note) {
+    tapTimer?.cancel();
+    setState(() {
+      note.important = true;
+    });
+  }
+
+  // ---- Долгое нажатие — открыть редактирование ----
+  void startEdit(Note note) {
+    tapTimer?.cancel();
+    setState(() {
+      editingIndex = notes.indexOf(note);
+      controller.text = note.text;
+    });
+  }
+
+  // ---- Свайп вправо — вернуть обычный статус (снять важность) ----
+  void makeNormal(Note note) {
+    setState(() {
+      note.important = false;
+    });
+  }
+
+  // ---- Свайп влево — удалить заметку ----
+  void deleteNote(Note note) {
+    final index = notes.indexOf(note);
+    if (index < 0) return;
+
     setState(() {
       notes.removeAt(index);
 
-      if (editIndex == null) {
-        return;
-      }
-      if (editIndex == index) {
-        editIndex = null;
+      // поправляем индекс редактирования, если удаляли текущую или выше неё
+      if (editingIndex == null) return;
+      if (editingIndex == index) {
+        editingIndex = null;
         controller.clear();
-      } else if (index < editIndex!) {
-        editIndex = editIndex! - 1;
+      } else if (index < editingIndex!) {
+        editingIndex = editingIndex! - 1;
       }
     });
   }
 
   @override
   void dispose() {
+    tapTimer?.cancel();
     controller.dispose();
     super.dispose();
   }
@@ -92,82 +132,121 @@ class _NotesPageState extends State<NotesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Заметки'),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: controller,
-              minLines: 1,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'Текст заметки',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (editIndex != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text('Редактируется заметка ${editIndex! + 1}'),
-              ),
-            Row(
+      appBar: AppBar(title: const Text('Заметки')),
+      body: Column(
+        children: [
+          // Поле ввода и кнопки
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ElevatedButton(
-                  onPressed: saveNote,
-                  child: const Text('Сохранить'),
-                ),
-                if (editIndex != null) ...[
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: cancelEdit,
-                    child: const Text('Отмена'),
+                TextField(
+                  controller: controller,
+                  minLines: 1,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'Текст заметки',
+                    border: OutlineInputBorder(),
                   ),
-                ],
+                ),
+                const SizedBox(height: 10),
+                if (editingIndex != null)
+                  Text('Редактируется заметка ${editingIndex! + 1}'),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ElevatedButton(onPressed: saveNote, child: const Text('Сохранить')),
+                    if (editingIndex != null) ...[
+                      const SizedBox(width: 8),
+                      TextButton(onPressed: cancelEdit, child: const Text('Отмена')),
+                    ],
+                  ],
+                ),
               ],
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'Список заметок',
-              style: TextStyle(fontSize: 18),
+          ),
+
+          // Заголовок списка
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Text('Список заметок', style: TextStyle(fontSize: 18)),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'Нажатие — просмотр, двойное — важная, удержание — изменить.'
+              ' Свайп влево удаляет, вправо снимает отметку.',
+              style: TextStyle(fontSize: 13, color: Colors.black54),
             ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: notes.isEmpty
-                  ? const Center(child: Text('Заметок пока нет'))
-                  : ListView.builder(
-                      itemCount: notes.length,
-                      itemBuilder: (context, index) {
-                        return Card(
-                          child: ListTile(
-                            leading: Text('${index + 1}'),
-                            title: Text(notes[index]),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  tooltip: 'Изменить',
-                                  onPressed: () => startEdit(index),
-                                  icon: const Icon(Icons.edit),
-                                ),
-                                IconButton(
-                                  tooltip: 'Удалить',
-                                  onPressed: () => deleteNote(index),
-                                  icon: const Icon(Icons.delete),
-                                ),
-                              ],
+          ),
+
+          // Сами заметки
+          Expanded(
+            child: notes.isEmpty
+                ? const Center(child: Text('Заметок пока нет'))
+                : ListView.builder(
+                    itemCount: notes.length,
+                    itemBuilder: (context, index) {
+                      final note = notes[index];
+
+                      return Dismissible(
+                        key: ObjectKey(note),
+                        direction: DismissDirection.horizontal,
+
+                        // фон при свайпе вправо — сделать обычной
+                        background: Container(
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.only(left: 16),
+                          color: Colors.green,
+                          child: const Text('Обычная', style: TextStyle(color: Colors.white)),
+                        ),
+
+                        // фон при свайпе влево — удалить
+                        secondaryBackground: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 16),
+                          color: Colors.red,
+                          child: const Text('Удалить', style: TextStyle(color: Colors.white)),
+                        ),
+
+                        confirmDismiss: (direction) async {
+                          if (direction == DismissDirection.startToEnd) {
+                            // свайп вправо — убираем отметку важности, не удаляем
+                            makeNormal(note);
+                            return false;
+                          }
+                          // свайп влево — удаляем
+                          return true;
+                        },
+                        onDismissed: (_) => deleteNote(note),
+
+                        child: GestureDetector(
+                          onTap: () => onTapNote(note),
+                          onDoubleTap: () => makeImportant(note),
+                          onLongPress: () => startEdit(note),
+                          child: Card(
+                            color: note.important
+                                ? const Color(0xFFFFF3C4) // жёлтый для важных
+                                : null,
+                            child: ListTile(
+                              leading: Text('${index + 1}'),
+                              title: Text(
+                                note.text,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: note.important
+                                  ? const Text('⭐', style: TextStyle(fontSize: 20))
+                                  : null,
                             ),
                           ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }
